@@ -210,7 +210,7 @@ func (client *whatsmeowConnectionClient) handleEvent(raw any) {
 		return
 	}
 	var event protocolEvent
-	switch raw.(type) {
+	switch incoming := raw.(type) {
 	case *events.Connected:
 		client.textReady.Store(true)
 		event.kind = protocolConnected
@@ -219,10 +219,16 @@ func (client *whatsmeowConnectionClient) handleEvent(raw any) {
 		event.kind = protocolDisconnected
 	case *events.ConnectFailure:
 		client.textReady.Store(false)
-		event = protocolEvent{kind: protocolFailed, cause: ErrConnectionFailed}
+		event = protocolEvent{kind: protocolFailed, cause: connectFailureDiagnostic(incoming.Reason)}
+	case *events.ClientOutdated:
+		client.textReady.Store(false)
+		event = protocolEvent{kind: protocolFailed, cause: ErrConnectionClientOutdated}
 	case *events.LoggedOut:
 		client.textReady.Store(false)
-		event = protocolEvent{kind: protocolLoggedOut, cause: ErrConnectionFailed}
+		event = protocolEvent{kind: protocolLoggedOut, cause: ErrConnectionLoggedOut}
+	case *events.CATRefreshError:
+		client.textReady.Store(false)
+		event = protocolEvent{kind: protocolFailed, cause: ErrConnectionAuthentication}
 	default:
 		// Receipt, typing, and all other protocol events are outside the
 		// committed message boundary.
@@ -231,7 +237,11 @@ func (client *whatsmeowConnectionClient) handleEvent(raw any) {
 	client.eventMu.Lock()
 	defer client.eventMu.Unlock()
 	select {
-	case <-client.events:
+	case pending := <-client.events:
+		// A later socket state must not hide an unconsumed server rejection.
+		if pending.kind == protocolFailed || pending.kind == protocolLoggedOut {
+			event = pending
+		}
 	default:
 	}
 	select {

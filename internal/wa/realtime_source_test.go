@@ -261,6 +261,14 @@ func TestRealtimeSourceAppliesChatMuteToNotificationEligibilityInWorker(t *testi
 	}
 }
 
+// retentionTestClock pins the policy's time while preserving real service timers.
+type retentionTestClock struct {
+	service.Clock
+	now time.Time
+}
+
+func (clock retentionTestClock) Now() time.Time { return clock.now }
+
 func TestRealtimePreReadyQueuedCommitStaysNotificationIneligible(t *testing.T) {
 	source := newRealtimeSource()
 	values := config.DefaultValues()
@@ -272,11 +280,13 @@ func TestRealtimePreReadyQueuedCommitStaysNotificationIneligible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	core, err := service.New(realtimeCoreOptions(values), source, memory, policy, service.NewSystemClock())
+	base := time.Date(2026, 8, 30, 10, 0, 0, 0, time.UTC)
+	clock := retentionTestClock{Clock: service.NewSystemClock(), now: base.Add(time.Minute)}
+	core, err := service.New(realtimeCoreOptions(values), source, memory, policy, clock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	queued := sourceTestEvent(t, 3, time.Date(2026, 8, 30, 10, 0, 0, 0, time.UTC))
+	queued := sourceTestEvent(t, 3, base)
 	if !source.admit(queued) {
 		t.Fatal("pre-ready admission rejected")
 	}
@@ -306,9 +316,10 @@ func TestRealtimeEligibilitySurvivesCommitAndReconnectReplayDoesNotPublish(t *te
 		t.Fatal(err)
 	}
 	base := time.Date(2026, 8, 30, 10, 0, 0, 0, time.UTC)
+	clock := retentionTestClock{Clock: service.NewSystemClock(), now: base.Add(time.Minute)}
 
 	run := func(source *RealtimeSource) (*service.Core, context.CancelFunc, <-chan error) {
-		core, err := service.New(realtimeCoreOptions(values), source, memory, policy, service.NewSystemClock())
+		core, err := service.New(realtimeCoreOptions(values), source, memory, policy, clock)
 		if err != nil {
 			t.Fatal(err)
 		}
