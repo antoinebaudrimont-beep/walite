@@ -330,6 +330,10 @@ func (connection *Connection) run(ctx context.Context, loginTimeout time.Duratio
 			}
 			switch event.kind {
 			case protocolConnected:
+				if err := ctx.Err(); err != nil {
+					connection.publish(ConnectionUpdate{state: ConnectionDisconnected})
+					return err
+				}
 				if loginTimer != nil {
 					if !loginTimer.Stop() {
 						return loginFailure(ErrConnectionTimeout)

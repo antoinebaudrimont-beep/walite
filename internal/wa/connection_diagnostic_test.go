@@ -6,6 +6,8 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/socket"
@@ -85,5 +87,61 @@ func TestLinkedLoginTimeoutCoversDialAndWaitingForLogin(t *testing.T) {
 		if update := drainLastConnectionUpdate(connection.Updates()); update.State() != ConnectionFailed {
 			t.Fatalf("block dial %v: state %v, want failed", blockDial, update.State())
 		}
+	}
+}
+
+func TestLinkedLoginSuccessDisarmsTimeoutWithoutCancelingSocket(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := newFakeConnectionClient(true)
+		connected := make(chan struct{})
+		var socketContext context.Context
+		client.connect = func(ctx context.Context) error {
+			socketContext = ctx
+			client.events <- protocolEvent{kind: protocolConnected}
+			return nil
+		}
+		connection, _ := newConnection(client)
+		connection.afterPublish = func(update ConnectionUpdate) {
+			if update.State() == ConnectionConnected {
+				close(connected)
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- connection.run(ctx, initialLoginTimeout) }()
+		<-connected
+		time.Sleep(2 * initialLoginTimeout) // Advances only the virtual clock.
+		synctest.Wait()
+		if socketContext.Err() != nil {
+			t.Fatal("startup timer canceled an established socket")
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("shutdown error = %v", err)
+		}
+		if socketContext.Err() != context.Canceled {
+			t.Fatal("shutdown did not cancel the socket")
+		}
+	})
+}
+
+func TestLinkedLoginDoesNotPublishReadyAfterParentCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := newFakeConnectionClient(true)
+	client.connect = func(context.Context) error {
+		cancel()
+		client.events <- protocolEvent{kind: protocolConnected}
+		return nil
+	}
+	connection, _ := newConnection(client)
+	connection.afterPublish = func(update ConnectionUpdate) {
+		if update.State() == ConnectionConnected {
+			t.Error("published ready after cancellation")
+		}
+	}
+	if err := connection.Run(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("shutdown error = %v", err)
 	}
 }

@@ -1,25 +1,87 @@
-# Installing, upgrading and rolling back walite v1.2
+# Installing, upgrading and rolling back walite
 
-These are manual, code-only procedures. Never delete, move, restore from backup,
-or reset WhatsApp session databases, the SQLite cache, configuration, preferences
-or macOS permission records as part of installation. Do not re-pair an existing
-linked account. Quit Walite before switching binaries. No installer runs at startup.
+Quit every Walite instance before switching binaries or backing up the session.
+Keep the previous binary and any platform helper for rollback. Upgrading an
+existing linked account uses its current session. Preserve the SQLite cache,
+configuration, preferences and macOS permission records.
+
+## Back up the linked session before v1.3.1
+
+On first open, v1.3.1 upgrades whatsmeow's session database from schema 15 to 16.
+The migration adds a column to chat settings. A controlled MX Linux test used
+a copy of an existing linked session and authenticated after migration. Keep a
+private pre-upgrade backup before opening the new binary.
+
+With Walite closed, use the `sqlite3` CLI's `.backup` command to take a
+consistent snapshot, including committed pages that may still be in the WAL.
+Use the same `XDG_DATA_HOME` you normally launch Walite with on Linux. On macOS
+use the Application Support path in the comment below.
+
+```sh
+(
+  set -eu
+  umask 077
+  walite_session="${XDG_DATA_HOME:-$HOME/.local/share}/walite/whatsmeow-session.db"
+  # On macOS instead:
+  # walite_session="$HOME/Library/Application Support/walite/whatsmeow-session.db"
+  test -f "$walite_session"
+  walite_backup=$(mktemp -d "$HOME/walite-session-backup.XXXXXX")
+  cd "$walite_backup"
+  sqlite3 -batch -bail -readonly -cmd '.timeout 5000' "$walite_session" \
+    '.backup whatsmeow-session.db'
+  chmod 600 whatsmeow-session.db
+  test "$(sqlite3 -batch -bail -readonly whatsmeow-session.db 'PRAGMA integrity_check;')" = ok
+  printf 'Verified private backup: %s\n' "$walite_backup"
+)
+```
+
+Only continue when verification succeeds. The backup contains linked-device
+credentials. Keep it private and off shared storage. Copying an open database's
+main file alone can miss committed changes.
+
+### Session rollback only if required
+
+With all instances closed, restore the previous launch command or binary and
+helper. If the previous version cannot read the upgraded session, stop before
+any pairing prompt. Keep a separate verified snapshot of the current session.
+Then restore the compatible pre-upgrade backup to the original session path
+using SQLite, with both files kept private:
+
+```sh
+# Set both variables to the verified absolute paths used during backup.
+# walite_session is the original live file. walite_backup is the backup directory.
+(
+  set -eu
+  umask 077
+  test -f "$walite_session"
+  cd "$walite_backup"
+  test "$(sqlite3 -batch -bail -readonly whatsmeow-session.db 'PRAGMA integrity_check;')" = ok
+  sqlite3 -batch -bail -cmd '.timeout 5000' "$walite_session" \
+    '.restore whatsmeow-session.db'
+  chmod 600 "$walite_session"
+  test "$(sqlite3 -batch -bail -readonly "$walite_session" 'PRAGMA integrity_check;')" = ok
+)
+```
+
+The restored session is from before the upgrade and can lack newer protocol
+state. Keep the newer snapshot. Restoring a database cannot reverse a logout
+on WhatsApp's servers, and the previous binary may still be rejected as outdated.
 
 ## Verify first
 
 Download the matching archive and `SHA256SUMS`. Use a new empty extraction
-directory, not an existing installation. For a Linux amd64 candidate:
+directory, not an existing installation. For Linux amd64:
 
 ```sh
-grep 'walite_v1.2.0-rc1_linux_amd64.tar.gz$' SHA256SUMS | sha256sum -c -
+grep 'walite_v1.3.1_linux_amd64.tar.gz$' SHA256SUMS | sha256sum -c -
 walite_stage=$(mktemp -d /tmp/walite-install-check.XXXXXX)
-tar -xzf walite_v1.2.0-rc1_linux_amd64.tar.gz -C "$walite_stage"
+tar -xzf walite_v1.3.1_linux_amd64.tar.gz -C "$walite_stage"
 "$walite_stage/walite" --version
 "$walite_stage/walite" --help
 ```
 
 On macOS use `shasum -a 256 -c -` instead, selecting `darwin_arm64` for Apple
-Silicon or `darwin_amd64` for Intel. The expected version is `walite v1.2.0-rc1`.
+Silicon or `darwin_amd64` for Intel. The expected version is `walite v1.3.1`.
 These commands do not pair or connect to WhatsApp. Checksums detect corruption;
 they are not a Developer ID signature or notarization.
 Stop if any verification fails; do not continue with extraction or installation.
@@ -34,7 +96,7 @@ XDG location such as `~/.local/share/icons/hicolor/48x48/apps/walite-notificatio
 ordinary Walite startup never writes system icons.
 
 After verifying, install into a new versioned directory, for example
-`~/.local/opt/walite/v1.2.0-rc1`. Refuse an existing destination. Copy all four
+`~/.local/opt/walite/v1.3.1`. Refuse an existing destination. Copy all four
 files, preserve executable mode 0755 and file mode 0644, and run the copied
 `--version` and `--help` again before changing your shell's launch command.
 Keep the previous installation intact. If an existing PATH entry is a symlink,
@@ -52,7 +114,7 @@ retain ordinary notifications. Nothing is installed automatically.
 
 Rollback: quit Walite and restore your previous launch command/symlink or use
 the previous versioned binary directly. Keep both versions until acceptance.
-Do not roll back or delete user data as part of the code rollback.
+If the older binary needs a compatible session, use the session rollback above.
 
 ## macOS: native helper at one stable location
 
@@ -62,9 +124,9 @@ selected architecture. For Apple Silicon, prepare a fresh stage below (substitut
 `darwin_amd64` for Intel), then verify before opening any candidate helper:
 
 ```sh
-grep 'walite_v1.2.0-rc1_darwin_arm64.tar.gz$' SHA256SUMS | shasum -a 256 -c -
+grep 'walite_v1.3.1_darwin_arm64.tar.gz$' SHA256SUMS | shasum -a 256 -c -
 walite_stage=$(mktemp -d /private/tmp/walite-install-check.XXXXXX)
-tar -xzf walite_v1.2.0-rc1_darwin_arm64.tar.gz -C "$walite_stage"
+tar -xzf walite_v1.3.1_darwin_arm64.tar.gz -C "$walite_stage"
 "$walite_stage/walite" --version
 "$walite_stage/walite" --help
 /usr/bin/plutil -lint "$walite_stage/Walite Notifications.app/Contents/Info.plist"
@@ -76,7 +138,7 @@ tar -xzf walite_v1.2.0-rc1_darwin_arm64.tar.gz -C "$walite_stage"
 
 The identifier must remain `io.github.antoinebaudrimontbeep.walite.notifier`;
 architecture must be `arm64` or `x86_64`, matching the archive. Helper display
-version is `1.2.0`, build `4` for this candidate. The embedded `Walite.icns`
+version is `1.3.1`, build `5` for this release. The embedded `Walite.icns`
 comes from the original official PNG. Keep the helper installed at exactly:
 
 ```text
@@ -121,9 +183,8 @@ session; other terminals retain ordinary `osascript` notifications.
 
 Rollback: quit the new Walite/helper, move the failed app to a separate non-`.app`
 backup, restore the verified previous bundle at the original Applications path,
-verify its signature, and restore the prior Walite binary/launch command. Never
-modify session/cache/configuration databases as part of rollback. Code rollback
-does not undo user-data writes made during normal application use.
+verify its signature, and restore the prior Walite binary/launch command. If the
+older binary needs a compatible session, use the session rollback above.
 
 Helper activation targets are in memory and disappear when it quits. Previously
 delivered notifications cannot validate a newly installed helper's chat targeting;

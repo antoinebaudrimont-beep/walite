@@ -62,24 +62,25 @@ These screenshots were AI-edited for privacy using demo names and messages. Text
 
 ### Prebuilt releases
 
-Tagged releases provide archives for Linux and macOS on both amd64 and arm64. No Go installation is needed. Download the archive matching your system from the [latest GitHub release](https://github.com/antoinebaudrimont-beep/walite/releases/latest), along with `SHA256SUMS`, then verify and unpack it. The v1.2.0 packaging below is also used for release candidates; substitute the exact downloaded version, such as `v1.2.0-rc1`. Candidates are build artifacts, not a published stable release.
+Tagged releases provide archives for Linux and macOS on both amd64 and arm64. No Go installation is needed. Download the archive matching your system from the [latest GitHub release](https://github.com/antoinebaudrimont-beep/walite/releases/latest), along with `SHA256SUMS`, then verify and unpack it. Substitute the exact downloaded version in the examples below.
+
+**Upgrading to v1.3.1?** Quit Walite and [make a SQLite-consistent session backup](docs/install-upgrade.md#back-up-the-linked-session-before-v131) before the first launch. The new WhatsApp library migrates the session database from schema 15 to 16. Continue with the existing linked session.
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf walite_v1.2.0_linux_amd64.tar.gz
-./walite --pair
+tar -xzf walite_v1.3.1_linux_amd64.tar.gz
 ./walite
 ```
 
 The archive preserves the executable bit, so `chmod` is not normally needed. If an unusual download or extraction tool removes it, run `chmod +x walite` once. Use `./walite --version` to verify the binary or `./walite --help` for the concise command summary.
 
-For first-time pairing only, run `./walite --pair` in a terminal large enough for the complete QR code; later `./walite` launches reuse the linked session. Upgrades must not re-pair. If walite reports that the terminal is too small, enlarge it or reduce its font size, then try again. On macOS, verify a downloaded archive with the built-in checksum tool, for example `grep 'walite_v1.2.0_darwin_arm64.tar.gz$' SHA256SUMS | shasum -a 256 -c -`.
+For first-time pairing only, run `./walite --pair` in a terminal large enough for the complete QR code. Later `./walite` launches reuse the linked session. If walite reports that the terminal is too small, enlarge it or reduce its font size, then try again. On macOS, verify a downloaded archive with the built-in checksum tool, for example `grep 'walite_v1.3.1_darwin_arm64.tar.gz$' SHA256SUMS | shasum -a 256 -c -`.
 
-Each archive contains `walite`, `LICENSE`, and `README.md`. Linux archives also include the dedicated 48×48 `walite-notification.png`; keep it beside the executable. v1.2.0 macOS archives additionally contain **Walite Notifications.app**, including the official icon. Install the helper at `~/Applications/Walite Notifications.app` for clickable iTerm2 notifications. Follow the [installation, upgrade and rollback guide](docs/install-upgrade.md), especially when replacing an existing helper.
+Each archive contains `walite`, `LICENSE`, and `README.md`. Linux archives also include the dedicated 48×48 `walite-notification.png`; keep it beside the executable. macOS archives additionally contain **Walite Notifications.app**, including the official icon. Install the helper at `~/Applications/Walite Notifications.app` for clickable iTerm2 notifications. Follow the [installation, upgrade and rollback guide](docs/install-upgrade.md), especially when replacing an existing helper.
 
 macOS builds are not Developer ID signed or notarized; the helper has an ad hoc signature. If macOS blocks an individual app's first launch, use its **System Settings → Privacy & Security → Open Anyway** flow. Do not disable Gatekeeper or remove quarantine globally. Notification and iTerm2 Automation permissions remain controlled by macOS and may require confirmation after an upgrade.
 
-Install or upgrade in a fresh versioned directory and check `--version`/`--help` before changing your launch command; keep the previous binary and Linux icon for rollback. On macOS, verify the extracted helper with `codesign --verify --strict './Walite Notifications.app'`. Do not run the staged helper alongside an installed copy. For a first install, copy the complete verified app with `ditto` into `~/Applications/Walite Notifications.app`. For an upgrade, quit Walite and the old helper, retain a private archive or `.bundle` backup outside Applications, copy/verify the new helper at that same path, and start only that installed copy. Rollback restores the prior code/helper, never user databases. Preserve linked sessions, configuration and preferences; do not re-pair. The detailed guide is in the source repository; release archives intentionally contain only the documented payload files.
+Install or upgrade in a fresh versioned directory and check `--version`/`--help` before changing your launch command. Keep the previous binary and Linux icon for rollback. On macOS, verify the extracted helper with `codesign --verify --strict './Walite Notifications.app'`. Use the guide to replace the helper while keeping its installation path and bundle identifier stable. If the previous version cannot read the upgraded session, follow the guide's session rollback procedure. Preserve linked sessions, configuration and preferences.
 
 | Operating system | Architectures |
 | --- | --- |
