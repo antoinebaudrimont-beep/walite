@@ -82,7 +82,12 @@ func TestWhatsmeowSessionStoreProvidesRealtimeMuteLookup(t *testing.T) {
 
 func TestWhatsmeowSessionSchema16PreservesLinkedCredentials(t *testing.T) {
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "whatsmeow-session.db")
+	// The system's temporary directory can contain a symlink component on macOS.
+	directory, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, "whatsmeow-session.db")
 	seed, err := newWhatsmeowConnectionClient(ctx, path)
 	if err != nil {
 		t.Fatal(err)
