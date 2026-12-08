@@ -269,7 +269,8 @@ func TestHistorySyncChatSendsCommitOnceThroughSQLite(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					core, err := service.NewWithTextSender(realtimeCoreOptions(values), source, cache, policy, service.NewSystemClock(), sender)
+					clock := retentionTestClock{Clock: service.NewSystemClock(), now: at}
+					core, err := service.NewWithTextSender(realtimeCoreOptions(values), source, cache, policy, clock, sender)
 					if err != nil {
 						t.Fatal(err)
 					}

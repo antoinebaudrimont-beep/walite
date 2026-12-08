@@ -51,7 +51,7 @@ jobs:
             runner: ubuntu-latest
           - goos: linux
             goarch: arm64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04-arm
           - goos: darwin
             goarch: amd64
             runner: macos-15-intel
@@ -64,6 +64,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Require native release runner
+        env:
+          RELEASE_TARGET: ${{ matrix.goos }}/${{ matrix.goarch }}
+        run: |
+          case "$(uname -s)/$(uname -m):$RELEASE_TARGET" in
+            Linux/x86_64:linux/amd64|Linux/aarch64:linux/arm64|Linux/arm64:linux/arm64|Darwin/x86_64:darwin/amd64|Darwin/arm64:darwin/arm64) ;;
+            *) echo "Runner architecture does not match $RELEASE_TARGET"; exit 1 ;;
+          esac
+      - name: Native linked-session migration and timeout tests
+        run: go test -timeout=5m ./internal/wa -run 'TestWhatsmeowSessionSchema16|TestLinkedLogin'
       - name: Provide iTerm2 scripting dictionary
         if: matrix.goos == 'darwin'
         run: |

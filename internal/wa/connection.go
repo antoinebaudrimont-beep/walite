@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	qrcode "github.com/skip2/go-qrcode"
 	"go.mau.fi/whatsmeow"
@@ -17,6 +18,7 @@ const (
 	maxPairingCodeBytes  = 4096
 	connectionUpdateSize = 1
 	qrEventSuccess       = "success"
+	initialLoginTimeout  = 45 * time.Second
 )
 
 var (
@@ -125,6 +127,9 @@ func (connectionErr *connectionError) Error() string {
 	if connectionErr == nil || connectionErr.kind == nil {
 		return ErrConnectionFailed.Error()
 	}
+	if diagnostic := connectionDiagnostic(connectionErr.cause); diagnostic != nil {
+		return connectionErr.kind.Error() + ": " + diagnostic.Error()
+	}
 	return connectionErr.kind.Error()
 }
 
@@ -219,6 +224,10 @@ func (connection *Connection) RealtimeSource() *RealtimeSource {
 // Run performs pairing when required, establishes the connection, and remains
 // alive until cancellation, explicit disconnect, or an irrecoverable failure.
 func (connection *Connection) Run(ctx context.Context) error {
+	return connection.run(ctx, initialLoginTimeout)
+}
+
+func (connection *Connection) run(ctx context.Context, loginTimeout time.Duration) error {
 	if connection == nil || ctx == nil || connection.client == nil || connection.updates == nil || connection.stop == nil {
 		return &connectionError{kind: ErrConnectionRejected}
 	}
@@ -232,8 +241,21 @@ func (connection *Connection) Run(ctx context.Context) error {
 	}
 
 	linked := connection.client.Linked()
+	connectCtx := ctx
+	var loginTimer *time.Timer
+	loginFailure := func(cause error) error {
+		connection.publish(ConnectionUpdate{state: ConnectionFailed})
+		return &connectionError{kind: ErrConnectionFailed, cause: cause}
+	}
 	var qrEvents <-chan whatsmeow.QRChannelItem
 	if linked {
+		// Upstream uses the ConnectContext context for the socket's lifetime.
+		// Stop the login timer on success so it cannot cancel a live session.
+		var cancel context.CancelCauseFunc
+		connectCtx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+		loginTimer = time.AfterFunc(loginTimeout, func() { cancel(ErrConnectionTimeout) })
+		defer loginTimer.Stop()
 		connection.publish(ConnectionUpdate{state: ConnectionConnecting})
 	} else {
 		connection.publish(ConnectionUpdate{state: ConnectionWaitingForQR})
@@ -245,12 +267,14 @@ func (connection *Connection) Run(ctx context.Context) error {
 		}
 	}
 
-	if err := connection.client.Connect(ctx); err != nil {
+	if err := connection.client.Connect(connectCtx); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		connection.publish(ConnectionUpdate{state: ConnectionFailed})
-		return &connectionError{kind: ErrConnectionFailed, cause: err}
+		if cause := context.Cause(connectCtx); cause != nil {
+			return loginFailure(cause)
+		}
+		return loginFailure(err)
 	}
 
 	paired := linked
@@ -258,7 +282,10 @@ func (connection *Connection) Run(ctx context.Context) error {
 	clientEvents := connection.client.Events()
 	for {
 		select {
-		case <-ctx.Done():
+		case <-connectCtx.Done():
+			if ctx.Err() == nil {
+				return loginFailure(context.Cause(connectCtx))
+			}
 			connection.publish(ConnectionUpdate{state: ConnectionDisconnected})
 			return ctx.Err()
 		case <-connection.stop:
@@ -286,8 +313,15 @@ func (connection *Connection) Run(ctx context.Context) error {
 				qrEvents = nil
 				connection.publish(ConnectionUpdate{state: ConnectionConnecting})
 			default:
+				cause := item.Error
+				switch item.Event {
+				case whatsmeow.QRChannelClientOutdated.Event:
+					cause = ErrConnectionClientOutdated
+				case whatsmeow.QRChannelTimeout.Event:
+					cause = ErrConnectionTimeout
+				}
 				connection.publish(ConnectionUpdate{state: ConnectionFailed})
-				return &connectionError{kind: ErrPairingFailed, cause: item.Error}
+				return &connectionError{kind: ErrPairingFailed, cause: cause}
 			}
 		case event, ok := <-clientEvents:
 			if !ok {
@@ -296,20 +330,31 @@ func (connection *Connection) Run(ctx context.Context) error {
 			}
 			switch event.kind {
 			case protocolConnected:
+				if err := ctx.Err(); err != nil {
+					connection.publish(ConnectionUpdate{state: ConnectionDisconnected})
+					return err
+				}
+				if loginTimer != nil {
+					if !loginTimer.Stop() {
+						return loginFailure(ErrConnectionTimeout)
+					}
+					loginTimer = nil
+				}
 				connected = true
 				paired = true
 				qrEvents = nil
 				connection.publish(ConnectionUpdate{state: ConnectionConnected})
 			case protocolDisconnected:
 				if !connected {
-					connection.publish(ConnectionUpdate{state: ConnectionFailed})
-					return &connectionError{kind: ErrConnectionFailed, cause: event.cause}
+					if cause := context.Cause(connectCtx); errors.Is(cause, ErrConnectionTimeout) {
+						return loginFailure(cause)
+					}
+					return loginFailure(ErrConnectionNetwork)
 				}
 				connected = false
 				connection.publish(ConnectionUpdate{state: ConnectionDisconnected})
 			case protocolFailed, protocolLoggedOut:
-				connection.publish(ConnectionUpdate{state: ConnectionFailed})
-				return &connectionError{kind: ErrConnectionFailed, cause: event.cause}
+				return loginFailure(event.cause)
 			default:
 				connection.publish(ConnectionUpdate{state: ConnectionFailed})
 				return &connectionError{kind: ErrConnectionFailed}

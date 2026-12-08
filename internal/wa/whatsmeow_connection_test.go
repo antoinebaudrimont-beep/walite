@@ -2,8 +2,10 @@ package wa
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 	"time"
@@ -75,6 +77,70 @@ func TestWhatsmeowSessionStoreProvidesRealtimeMuteLookup(t *testing.T) {
 	got, found, err := client.realtime.muteLookup(context.Background(), chat)
 	if err != nil || !found || !got.Equal(want) {
 		t.Fatalf("mute lookup=%v found=%t err=%v want=%v", got, found, err, want)
+	}
+}
+
+func TestWhatsmeowSessionSchema16PreservesLinkedCredentials(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "whatsmeow-session.db")
+	seed, err := newWhatsmeowConnectionClient(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer seed.Close()
+	device := seed.client.Store
+	id := waTypes.NewJID("123456789", waTypes.DefaultUserServer)
+	device.ID = &id
+	device.Account = &waAdv.ADVSignedDeviceIdentity{
+		Details:             []byte{1, 2, 3},
+		AccountSignature:    append([]byte{1}, make([]byte, 63)...),
+		AccountSignatureKey: append([]byte{2}, make([]byte, 31)...),
+		DeviceSignature:     append([]byte{3}, make([]byte, 63)...),
+	}
+	if err := device.Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+	chat := waTypes.NewJID("12345", waTypes.GroupServer)
+	mutedUntil := time.Unix(1_800_000_000, 0).UTC()
+	if err := device.ChatSettings.PutMutedUntil(ctx, chat, mutedUntil); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Recreate the v15 shape on this synthetic fixture. Upstream migration 16
+	// only adds one column, leaving the linked-device and mute rows untouched.
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, `ALTER TABLE whatsmeow_chat_settings DROP COLUMN wasa_root_secret_id;
+		UPDATE whatsmeow_version SET version = 15;`); err != nil {
+		t.Fatal(err)
+	}
+	migrated, err := newWhatsmeowConnectionClient(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migrated.Close()
+	got := migrated.client.Store
+	if !migrated.Linked() || got.GetJID() != id || got.RegistrationID != device.RegistrationID ||
+		!reflect.DeepEqual(got.NoiseKey, device.NoiseKey) || !reflect.DeepEqual(got.IdentityKey, device.IdentityKey) ||
+		!reflect.DeepEqual(got.SignedPreKey, device.SignedPreKey) || !reflect.DeepEqual(got.AdvSecretKey, device.AdvSecretKey) ||
+		!reflect.DeepEqual(got.Account.GetDetails(), device.Account.GetDetails()) ||
+		!reflect.DeepEqual(got.Account.GetAccountSignature(), device.Account.GetAccountSignature()) ||
+		!reflect.DeepEqual(got.Account.GetAccountSignatureKey(), device.Account.GetAccountSignatureKey()) ||
+		!reflect.DeepEqual(got.Account.GetDeviceSignature(), device.Account.GetDeviceSignature()) {
+		t.Fatal("linked-device credentials changed after migration")
+	}
+	settings, err := got.ChatSettings.GetChatSettings(ctx, chat)
+	if err != nil || !settings.Found || !settings.MutedUntil.Equal(mutedUntil) {
+		t.Fatal("existing mute changed after migration")
+	}
+	var version int
+	if err := db.QueryRowContext(ctx, `SELECT version FROM whatsmeow_version`).Scan(&version); err != nil || version != 16 {
+		t.Fatalf("session schema version = %d, err = %v", version, err)
 	}
 }
 
